@@ -200,7 +200,9 @@ bool jail_process(pid_t pid, proc_creds *old_creds) {
   uintptr_t ucred = kernel_get_proc_ucred(pid);
 
   return old_creds && ucred &&
-         !kernel_copyin(old_creds->ucred, ucred, UCRED_SIZE) &&
+         !kernel_copyin(old_creds->ucred + 0x04, ucred + 0x04, 0x14) &&
+         !kernel_copyin(old_creds->ucred + 0x60, ucred + 0x60, 0x10) &&
+         !kernel_copyin(old_creds->ucred + 0x83, ucred + 0x83, 0x01) &&
          !kernel_set_proc_rootdir(pid, old_creds->original_rootdir) &&
          kernel_get_proc_ucred(pid) == ucred &&
          kernel_get_proc_rootdir(pid) == old_creds->original_rootdir;
