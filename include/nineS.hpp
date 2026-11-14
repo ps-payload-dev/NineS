@@ -17,7 +17,7 @@ struct ElfMap {
   void (*unresolved)(const char *symbol, unsigned searched) = nullptr;
   void (*protect)(uintptr_t offset, size_t size, int prot) = nullptr;
   unsigned imports = 0, unresolved_count = 0, searched = 0, routed = 0;
-  intptr_t base = 0, support = 0;
+  intptr_t base = 0, support = 0, stop = 0;
   size_t size = 0, support_size = 0;
   const char *route_error = nullptr, *route_call = nullptr;
   unsigned route_read = 0;
@@ -31,9 +31,18 @@ bool elf_self_linking(const void *elf, size_t size);
 
 uintptr_t map_elf(pid_t pid, const void *elf, size_t size, ElfMap &map);
 
-bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak = true);
+struct ElfImage {
+  pid_t pid = 0;
+  intptr_t base = 0, support = 0, stager = 0, data = 0, stop = 0;
+  size_t size = 0, support_size = 0, stager_size = 0, data_size = 0;
+};
+
+bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak = true,
+                ElfImage *image = nullptr);
 
 bool inject_elf(pid_t pid, const void *elf, bool jailbreak) = delete;
+
+bool unload_elf(const ElfImage &image, unsigned timeout_ms = 5000);
 
 #ifdef __ORBIS__
 

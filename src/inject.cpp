@@ -344,6 +344,42 @@ void collect_routed(const uint8_t *elf, size_t size, const Elf64_Phdr *phdr,
   }
 }
 
+intptr_t exported_address(const uint8_t *elf, size_t size,
+                          const Elf64_Ehdr *ehdr, const Elf64_Shdr *shdr,
+                          const char *name, intptr_t bias) {
+  const size_t length = strlen(name);
+
+  for (unsigned i = 0; shdr && i < ehdr->e_shnum; ++i) {
+    if (shdr[i].sh_type != SHT_DYNSYM || shdr[i].sh_entsize != sizeof(Elf64_Sym) ||
+        shdr[i].sh_offset % 8 || !in_file(shdr[i].sh_offset, shdr[i].sh_size, size) ||
+        shdr[i].sh_link >= ehdr->e_shnum)
+      continue;
+
+    const Elf64_Shdr *strings = &shdr[shdr[i].sh_link];
+
+    if (!in_file(strings->sh_offset, strings->sh_size, size))
+      continue;
+
+    const Elf64_Sym *table =
+        reinterpret_cast<const Elf64_Sym *>(elf + shdr[i].sh_offset);
+
+    for (uint64_t j = 0; j < shdr[i].sh_size / sizeof(Elf64_Sym); ++j) {
+      if (table[j].st_shndx == SHN_UNDEF || table[j].st_name >= strings->sh_size)
+        continue;
+
+      const char *symbol =
+          reinterpret_cast<const char *>(elf + strings->sh_offset) +
+          table[j].st_name;
+      const size_t room = strings->sh_size - table[j].st_name;
+
+      if (strnlen(symbol, room) == length && !memcmp(symbol, name, length))
+        return bias + static_cast<intptr_t>(table[j].st_value);
+    }
+  }
+
+  return 0;
+}
+
 const char *return_gadget(pid_t pid, intptr_t function, uintptr_t &gadget,
                           unsigned &have) {
   uint8_t code[kCodeScan] = {};
@@ -614,7 +650,7 @@ uintptr_t map_elf(pid_t pid, const void *image, size_t size, ElfMap &map) {
   map.route_call = nullptr;
   map.route_errno = 0;
   map.route_read = 0;
-  map.base = map.support = 0;
+  map.base = map.support = map.stop = 0;
   map.size = map.support_size = 0;
   map.error = ElfError::Invalid;
 
@@ -745,6 +781,9 @@ uintptr_t map_elf(pid_t pid, const void *image, size_t size, ElfMap &map) {
     return 0;
   }
 
+  map.base = layout.base;
+  map.size = layout.span;
+
   for (uintptr_t page = min_vaddr; page < max_vaddr;) {
     int prot = page_protection(phdr, ehdr->e_phnum, page);
     uintptr_t end = page + PAGE_SIZE;
@@ -761,6 +800,8 @@ uintptr_t map_elf(pid_t pid, const void *image, size_t size, ElfMap &map) {
   map.error = ElfError::None;
   map.base = layout.base;
   map.size = layout.span;
+  map.stop = exported_address(elf, size, ehdr, shdr, "nines_stop",
+                              entry - static_cast<intptr_t>(ehdr->e_entry));
 
   return entry;
 }
@@ -799,12 +840,27 @@ static void log_routing(const ElfMap &map) {
 
 static constexpr size_t kImageStack = 4u * 1024u * 1024u;
 
+static pid_t g_protect_pid = 0;
+static const ElfMap *g_protect_map = nullptr;
+
+static void apply_protection(uintptr_t offset, size_t size, int prot) {
+  if (!(prot & PROT_EXEC) || !g_protect_map || !g_protect_map->base)
+    return;
+
+  if (kernel_mprotect(g_protect_pid,
+                      static_cast<unsigned long>(g_protect_map->base + offset),
+                      size, prot))
+    log_line("[Loader] Could not make %#lx+%#lx executable in PID %d\n",
+             static_cast<unsigned long>(g_protect_map->base + offset),
+             static_cast<unsigned long>(size), g_protect_pid);
+}
+
 static void log_unresolved(const char *symbol, unsigned searched) {
   log_line("Unable to resolve %s in %u modules\n", symbol, searched);
 }
 
 static bool start_image(pid_t pid, const void *elf, size_t size,
-                        bool jailbreak) {
+                        bool jailbreak, ElfImage *image) {
   proc_creds *creds = nullptr;
 
   if (jailbreak) {
@@ -818,7 +874,7 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
   }
 
   bool started = false;
-  intptr_t base = 0, support = 0;
+  intptr_t base = 0, support = 0, stop = 0;
   size_t mapped = 0, support_size = 0;
   uintptr_t entry = 0;
 
@@ -830,11 +886,16 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
 
       map.crt = elf_self_linking(elf, size);
       map.unresolved = log_unresolved;
+      map.protect = apply_protection;
+      g_protect_pid = pid;
+      g_protect_map = &map;
       entry = map_elf(pid, elf, size, map);
+      g_protect_map = nullptr;
       base = map.base;
       mapped = map.size;
       support = map.support;
       support_size = map.support_size;
+      stop = map.stop;
 
       if (!entry)
         log_line("Unable to map the ELF into process %d: %s\n", pid,
@@ -862,6 +923,14 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
         if (support)
           pt_munmap(pid, support, support_size);
       }
+    } else if (image) {
+      *image = {};
+      image->pid = pid;
+      image->base = base;
+      image->size = mapped;
+      image->support = support;
+      image->support_size = support_size;
+      image->stop = stop;
     }
   }
 
@@ -922,7 +991,8 @@ static void unmap_image(pid_t pid, const ElfMap &map) {
     pt_munmap(pid, map.support, map.support_size);
 }
 
-static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak) {
+static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
+                      ElfImage *image) {
   StagerArgs args{};
   args.pthread_create = (pthread_create_t)pt_resolve(pid, "pthread_create");
 
@@ -974,6 +1044,20 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak) {
     return false;
   }
 
+  if (image) {
+    *image = {};
+    image->pid = pid;
+    image->base = map.base;
+    image->size = map.size;
+    image->support = map.support;
+    image->support_size = map.support_size;
+    image->stop = map.stop;
+    image->stager = code;
+    image->stager_size = (uintptr_t)&stager_end - (uintptr_t)&stager;
+    image->data = data;
+    image->data_size = sizeof(args);
+  }
+
   log_line("[+] Triggering entrypoint... [+]\n");
 
   proc_creds *creds = nullptr;
@@ -984,6 +1068,10 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak) {
     if (!creds) {
       log_line("Unable to jailbreak process %d, aborting injection...\n", pid);
       unmap_image(pid, map);
+
+      if (image)
+        *image = {};
+
       return false;
     }
   }
@@ -1003,7 +1091,7 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak) {
 }
 
 static bool start_image(pid_t pid, const void *elf, size_t size,
-                        bool jailbreak) {
+                        bool jailbreak, ElfImage *image) {
   const uintptr_t previous = set_proc_authid(PTRACE_AUTHID);
   bool started = false;
 
@@ -1014,7 +1102,7 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
   } else {
     log_line("[+] Attached to %d! [+]\n", pid);
 
-    started = start_elf(pid, elf, size, jailbreak);
+    started = start_elf(pid, elf, size, jailbreak, image);
 
     pt_detach(pid, 0);
     log_line("[+] ELF injection finished! [+]\n");
@@ -1029,12 +1117,56 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
 
 #endif
 
-bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak) {
+bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
+                ElfImage *image) {
+  if (image)
+    *image = {};
+
   if (!elf_valid(elf, size)) {
     log_line("The ELF is not an image this loader can map\n");
 
     return false;
   }
 
-  return start_image(pid, elf, size, jailbreak);
+  return start_image(pid, elf, size, jailbreak, image);
+}
+
+bool unload_elf(const ElfImage &image, unsigned timeout_ms) {
+  if (image.pid <= 0 || !image.base || !image.size)
+    return false;
+
+  if (image.stop) {
+    const uint64_t args[6]{};
+    int64_t result = 0;
+
+    if (remote_call(image.pid, static_cast<uintptr_t>(image.stop), args,
+                    nullptr, 0, timeout_ms, result) != RemoteState::Done) {
+      log_line("The stop call of the image at %#lx did not finish, leaving it "
+               "mapped\n",
+               static_cast<unsigned long>(image.base));
+
+      return false;
+    }
+  }
+
+  Attachment target(image.pid);
+
+  if (!target.held) {
+    log_line("Error attaching into PID: %d\n", image.pid);
+
+    return false;
+  }
+
+  bool unmapped = !pt_munmap(image.pid, image.base, image.size);
+
+  for (const auto &range : {std::pair<intptr_t, size_t>{image.support,
+                                                        image.support_size},
+                            std::pair<intptr_t, size_t>{image.stager,
+                                                        image.stager_size},
+                            std::pair<intptr_t, size_t>{image.data,
+                                                        image.data_size}})
+    if (range.first && range.second)
+      unmapped = !pt_munmap(image.pid, range.first, range.second) && unmapped;
+
+  return unmapped;
 }
