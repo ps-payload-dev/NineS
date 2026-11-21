@@ -53,10 +53,10 @@ ifneq ($(PLATFORM),)
 
 ELFLDR_DIR ?= ../elfldr
 
-ELFLDR_HEADER := $(firstword $(wildcard $(ELFLDR_DIR)/headers/shared/elfldr.h $(ELFLDR_DIR)/shared/elfldr.h $(ELFLDR_DIR)/elfldr.h))
+ELFLDR_HEADER := $(firstword $(wildcard $(ELFLDR_DIR)/headers/elfldr.h $(ELFLDR_DIR)/headers/shared/elfldr.h $(ELFLDR_DIR)/shared/elfldr.h $(ELFLDR_DIR)/elfldr.h))
 
 ifeq ($(ELFLDR_HEADER),)
-    $(error elfldr.h not found in $(ELFLDR_DIR)/headers/shared, $(ELFLDR_DIR)/shared or $(ELFLDR_DIR); set ELFLDR_DIR to an elfldr checkout)
+    $(error elfldr.h not found in $(ELFLDR_DIR)/headers, $(ELFLDR_DIR)/shared or $(ELFLDR_DIR); set ELFLDR_DIR to an elfldr checkout)
 endif
 
 EXTRAINC := -I$(patsubst %/,%,$(dir $(ELFLDR_HEADER)))
