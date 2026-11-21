@@ -31,14 +31,7 @@ endif
 
 include $(PS4_PAYLOAD_SDK)/toolchain/orbis.mk
 
-ELFLDR_DIR ?= ../ps4-elfldr
-
-ifeq ($(wildcard $(ELFLDR_DIR)/elfldr.h),)
-    $(error $(ELFLDR_DIR)/elfldr.h not found; set ELFLDR_DIR to a ps4-elfldr checkout)
-endif
-
 ARCH     := -mstackrealign
-EXTRAINC := -I$(ELFLDR_DIR)
 
 else ifeq ($(PLATFORM),ps5)
 
@@ -48,14 +41,7 @@ endif
 
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
-ELFLDR_DIR ?= ../ps5-elfldr
-
-ifeq ($(wildcard $(ELFLDR_DIR)/elfldr.h),)
-    $(error $(ELFLDR_DIR)/elfldr.h not found; set ELFLDR_DIR to a ps5-elfldr checkout)
-endif
-
 ARCH     :=
-EXTRAINC := -I$(ELFLDR_DIR)
 
 else
 
@@ -65,18 +51,32 @@ endif
 
 ifneq ($(PLATFORM),)
 
-PTRACE_DIR ?= ../lib-ps-ptrace
+ELFLDR_DIR ?= ../elfldr
 
-ifeq ($(wildcard $(PTRACE_DIR)/include/ptrace.h),)
-    $(error $(PTRACE_DIR)/include/ptrace.h not found; set PTRACE_DIR to a lib-ps-ptrace checkout)
+ELFLDR_HEADER := $(firstword $(wildcard $(ELFLDR_DIR)/headers/shared/elfldr.h $(ELFLDR_DIR)/shared/elfldr.h $(ELFLDR_DIR)/elfldr.h))
+
+ifeq ($(ELFLDR_HEADER),)
+    $(error elfldr.h not found in $(ELFLDR_DIR)/headers/shared, $(ELFLDR_DIR)/shared or $(ELFLDR_DIR); set ELFLDR_DIR to an elfldr checkout)
 endif
+
+EXTRAINC := -I$(patsubst %/,%,$(dir $(ELFLDR_HEADER)))
+
+PTRACE_DIR ?= ../lib-ptrace
+
+PTRACE_HEADER := $(firstword $(wildcard $(PTRACE_DIR)/headers/ptrace.h $(PTRACE_DIR)/include/ptrace.h))
+
+ifeq ($(PTRACE_HEADER),)
+    $(error ptrace.h not found in $(PTRACE_DIR)/headers or $(PTRACE_DIR)/include; set PTRACE_DIR to a lib-ptrace checkout)
+endif
+
+PTRACE_INC := $(patsubst %/,%,$(dir $(PTRACE_HEADER)))
 
 SOURCES := $(wildcard src/*.cpp)
 BUILD   ?= build/$(PLATFORM)
 OPT     ?= -O2
 OBJECTS := $(SOURCES:src/%.cpp=$(BUILD)/%.o)
 CXXFLAGS := -std=c++2b $(OPT) $(ARCH) -fPIC -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections
-CXXFLAGS += -Wall -Werror -Iinclude -Isrc -I$(PTRACE_DIR)/include $(EXTRAINC) -MMD -MP $(if $(DEBUG),-g)
+CXXFLAGS += -Wall -Werror -Iinclude -Isrc -I$(PTRACE_INC) $(EXTRAINC) -MMD -MP $(if $(DEBUG),-g)
 
 .PHONY: all clean
 

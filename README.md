@@ -7,10 +7,9 @@ A C++ library for John Törnblom's PS4/PS5 Payload SDKs that works on other proc
 | PS5 | [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) | `build/ps5/libnineS.a` |
 
 ## Requirements
-- [lib-ps-ptrace](https://github.com/ItsJokerZz/lib-ps-ptrace): headers to build, `libptrace.a` to link.
+- [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace): headers to build, `libptrace.a` to link.
 - elfldr, which maps the ELF images. Its headers are needed to build and its `elfldr.c` has to be linked into your payload.
-  - PS4: [ps4-elfldr](https://github.com/ItsJokerZz/ps4-elfldr), `expose-load` branch.
-  - PS5: [ps5-elfldr](https://github.com/ItsJokerZz/ps5-elfldr), `expose-load` branch.
+  - [elfldr](https://github.com/ps-payload-dev/elfldr), which covers both consoles.
 
 ## Building
 ```sh
@@ -24,14 +23,14 @@ make clean
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PTRACE_DIR` | `../lib-ps-ptrace` | lib-ps-ptrace checkout |
-| `ELFLDR_DIR` | `../ps4-elfldr` or `../ps5-elfldr` | elfldr checkout |
+| `PTRACE_DIR` | `../lib-ptrace` | lib-ptrace checkout, either the `headers` or the older `include` layout |
+| `ELFLDR_DIR` | `../elfldr` | elfldr checkout |
 | `BUILD` | `build/<platform>` | Output directory |
 | `OPT` | `-O2` | Optimisation flags |
 | `DEBUG` | unset | Adds `-g` |
 
 ## Using
-Add `include` and the lib-ps-ptrace headers to the include path, and link `libnineS.a` before `libptrace.a`.
+Add `include` and the lib-ptrace headers to the include path, and link `libnineS.a` before `libptrace.a`.
 
 ```cpp
 #include <nineS.hpp>
@@ -91,7 +90,7 @@ Inside a game, libkernel looks up the module of whoever calls `pthread_setspecif
 ### PS5 differences
 - The injector's authid is raised for the call and restored afterwards (kept raised when `jailbreak` is true), because ptrace calls against a game fail without it.
 - Executable pages are mapped read/write and then made executable with `kernel_mprotect`.
-- libkernel's code cannot be read, so the `ret` for the stub comes from single-stepping the system call stub that lib-ps-ptrace uses.
+- libkernel's code cannot be read, so the `ret` for the stub comes from single-stepping the system call stub that lib-ptrace uses.
 
 ## Credits
 - [buzzer-re/NineS](https://github.com/buzzer-re/NineS), the PS5 ELF injector this grew out of, and the [write-up](https://reversing.codes/posts/PlayStation-5-ELF-Injection/).
