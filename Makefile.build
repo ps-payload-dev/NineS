@@ -1,0 +1,55 @@
+.DEFAULT_GOAL := all
+
+SOURCES := $(wildcard source/*.cpp)
+BUILD_DIR ?= build/$(PLATFORM)
+OBJ_DIR := $(BUILD_DIR)/objects
+OBJECTS := $(SOURCES:source/%.cpp=$(OBJ_DIR)/%.o)
+OPT ?= -O2
+
+# nineS only compiles against the headers of these, it does not link them. The
+# program that uses nineS links libptrace.a and the sources of elfldr.
+PTRACE_REPO ?= https://github.com/ps-payload-dev/lib-ptrace.git
+ELFLDR_REPO ?= https://github.com/ps-payload-dev/elfldr.git
+DEPS_DIR ?= deps
+PTRACE_DIR ?= $(DEPS_DIR)/lib-ptrace
+ELFLDR_DIR ?= $(DEPS_DIR)/elfldr
+PTRACE_HEADER := $(PTRACE_DIR)/headers/ptrace.h
+ELFLDR_HEADER := $(ELFLDR_DIR)/headers/elfldr.h
+
+CXXFLAGS := -std=c++2b $(OPT) $(ARCH) -fPIC -fno-exceptions -fno-rtti
+CXXFLAGS += -ffunction-sections -fdata-sections
+CXXFLAGS += -Wall -Werror -Iheaders -Isource
+CXXFLAGS += -I"$(PTRACE_DIR)/headers" -I"$(ELFLDR_DIR)/headers"
+CXXFLAGS += -MMD -MP $(if $(DEBUG),-g)
+
+.PHONY: all install clean format
+
+all: $(BUILD_DIR)/$(LIB)
+
+$(PTRACE_HEADER):
+	git clone --depth 1 $(PTRACE_REPO) $(PTRACE_DIR)
+
+$(ELFLDR_HEADER):
+	git clone --depth 1 $(ELFLDR_REPO) $(ELFLDR_DIR)
+
+$(BUILD_DIR)/$(LIB): $(OBJECTS)
+	@mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(OBJ_DIR)/%.o: source/%.cpp | $(PTRACE_HEADER) $(ELFLDR_HEADER)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+install: $(BUILD_DIR)/$(LIB)
+	install -d $(DESTDIR)$(PREFIX)/include $(DESTDIR)$(PREFIX)/lib
+	install -m 644 headers/nineS.hpp headers/nineS_client.hpp $(DESTDIR)$(PREFIX)/include
+	install -m 644 $< $(DESTDIR)$(PREFIX)/lib/$(LIB)
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+format:
+	clang-format -i $(wildcard source/*.cpp source/*.hpp headers/*.hpp)
+
+-include $(OBJECTS:.o=.d)

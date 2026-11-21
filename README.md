@@ -3,34 +3,39 @@ A C++ library for John Törnblom's PS4/PS5 Payload SDKs that works on other proc
 
 | Console | SDK | Archive |
 | --- | --- | --- |
-| PS4 | [ps4-payload-sdk](https://github.com/ps4-payload-dev/sdk) | `build/ps4/libnineS.a` |
-| PS5 | [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) | `build/ps5/libnineS.a` |
+| PS4 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk) | `build/ps4/libnineS.a` |
+| PS5 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk) | `build/ps5/libnineS.a` |
 
 ## Requirements
 - [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace): headers to build, `libptrace.a` to link.
-- elfldr, which maps the ELF images. Its headers are needed to build and its `elfldr.c` has to be linked into your payload.
-  - [elfldr](https://github.com/ps-payload-dev/elfldr), which covers both consoles.
+- [elfldr](https://github.com/ps-payload-dev/elfldr), which maps the ELF images. Its headers are needed to build and its sources have to be linked into your payload.
+
+The build clones both into `deps/` when they are not there yet.
 
 ## Building
-```sh
-export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
-export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+Install the [payload SDK](https://github.com/ps-payload-dev/sdk) for the console you want to build for and set the matching SDK path, replacing `#` with `4` or `5`:
 
-make          # every console whose SDK variable is set
-make ps4      # or: make ps5
-make clean
+```sh
+export PS#_PAYLOAD_SDK=/opt/ps-payload-sdk/ps#
+
+make PLATFORM=ps4
+make PLATFORM=ps5
+make PLATFORM=ps5 clean
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PTRACE_DIR` | `../lib-ptrace` | lib-ptrace checkout, either the `headers` or the older `include` layout |
-| `ELFLDR_DIR` | `../elfldr` | elfldr checkout |
-| `BUILD` | `build/<platform>` | Output directory |
+| `PLATFORM` | `ps5` | `ps4` or `ps5` |
+| `PTRACE_DIR` | `deps/lib-ptrace` | lib-ptrace checkout |
+| `ELFLDR_DIR` | `deps/elfldr` | elfldr checkout |
+| `BUILD_DIR` | `build/<platform>` | Output directory |
 | `OPT` | `-O2` | Optimisation flags |
 | `DEBUG` | unset | Adds `-g` |
 
+`make PLATFORM=<console> install` puts the headers and the archive under `$(DESTDIR)$(PREFIX)`.
+
 ## Using
-Add `include` and the lib-ptrace headers to the include path, and link `libnineS.a` before `libptrace.a`.
+Add the `headers` folder and the lib-ptrace headers to the include path, and link `libnineS.a` before `libptrace.a`.
 
 ```cpp
 #include <nineS.hpp>
