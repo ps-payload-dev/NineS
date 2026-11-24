@@ -30,10 +30,16 @@ jobs:
         working-directory: sdk
         run: |
           sudo apt update
-          sudo apt install clang-18 lld-18
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt install llvm-23 llvm-23-dev clang-23 lld-23 cmake wget xz-utils
           make DESTDIR=${{ runner.tool_cache }}/ps-payload-sdk clean install
-          echo PS4_PAYLOAD_SDK=${{ runner.tool_cache }}/ps-payload-sdk/ps4 >> $GITHUB_ENV
-          echo PS5_PAYLOAD_SDK=${{ runner.tool_cache }}/ps-payload-sdk/ps5 >> $GITHUB_ENV
+          export PS4_PAYLOAD_SDK=${{ runner.tool_cache }}/ps-payload-sdk/ps4
+          export PS5_PAYLOAD_SDK=${{ runner.tool_cache }}/ps-payload-sdk/ps5
+          ./libcxx.sh all
+          echo PS4_PAYLOAD_SDK=$PS4_PAYLOAD_SDK >> $GITHUB_ENV
+          echo PS5_PAYLOAD_SDK=$PS5_PAYLOAD_SDK >> $GITHUB_ENV
 
       - name: Checkout NineS
         uses: actions/checkout@v4
