@@ -1,5 +1,6 @@
 #pragma once
 
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <sys/types.h>
@@ -10,6 +11,8 @@ extern "C" {
 
 constexpr size_t remote_path_max = 512;
 
+void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 struct Attachment {
   pid_t pid;
   bool held;
@@ -17,8 +20,10 @@ struct Attachment {
   explicit Attachment(pid_t target) : pid(target), held(!pt_attach(target)) {}
 
   ~Attachment() {
-    if (held)
-      pt_detach(pid, 0);
+    if (held && pt_detach(pid, 0)) {
+      log_line("Unable to detach from process %d\n", pid);
+      kill(pid, SIGCONT);
+    }
   }
 
   Attachment(const Attachment &) = delete;

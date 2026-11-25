@@ -607,6 +607,18 @@ bool elf_valid(const void *image, size_t size) {
   if (!image_span(ehdr, phdr, low, high) || high - low > kMaxImage)
     return false;
 
+  bool entry_in_code = false;
+
+  for (unsigned i = 0; i < ehdr->e_phnum; ++i) {
+    if (phdr[i].p_type == PT_LOAD && (phdr[i].p_flags & PF_X) &&
+        ehdr->e_entry >= phdr[i].p_vaddr &&
+        ehdr->e_entry - phdr[i].p_vaddr < phdr[i].p_memsz)
+      entry_in_code = true;
+  }
+
+  if (!entry_in_code)
+    return false;
+
   const Elf64_Shdr *shdr =
       ehdr->e_shnum ? reinterpret_cast<const Elf64_Shdr *>(elf + ehdr->e_shoff)
                     : nullptr;
@@ -935,7 +947,9 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
   }
 
   if (creds) {
-    jail_process(pid, creds);
+    if (!jail_process(pid, creds))
+      log_line("Unable to restore the credentials of process %d\n", pid);
+
     release_creds(creds);
   }
 
@@ -976,10 +990,12 @@ static intptr_t remote_copy(pid_t pid, const void *data, size_t size,
   if (address <= 0)
     return 0;
 
-  if (prot != (PROT_READ | PROT_WRITE))
-    kernel_mprotect(pid, address, size, prot);
-
-  pt_copyin(pid, data, address, size);
+  if (pt_copyin(pid, data, address, size) ||
+      (prot != (PROT_READ | PROT_WRITE) &&
+       kernel_mprotect(pid, address, size, prot))) {
+    pt_munmap(pid, address, size);
+    return 0;
+  }
 
   return address;
 }
@@ -1018,14 +1034,21 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 
   intptr_t payload_args = elfldr_payload_args(pid);
 
+  if (payload_args <= 0) {
+    log_line("Unable to prepare the payload arguments in %d, aborting...\n",
+             pid);
+    unmap_image(pid, map);
+    return false;
+  }
+
   log_line("[+] ELF entrypoint: %#02lx | Payload Args: %#02lx [+]\n", entry,
            payload_args);
 
   args.entry = (elf_entry_t)entry;
   args.payload_args = (void *)payload_args;
 
-  intptr_t code = remote_copy(pid, (const void *)&stager,
-                              (uintptr_t)&stager_end - (uintptr_t)&stager,
+  const size_t code_size = (uintptr_t)&stager_end - (uintptr_t)&stager;
+  intptr_t code = remote_copy(pid, (const void *)&stager, code_size,
                               PROT_READ | PROT_WRITE | PROT_EXEC);
 
   if (!code) {
@@ -1040,6 +1063,7 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 
   if (!data) {
     log_line("Unable to allocate bootstrap data, injection aborted!\n");
+    pt_munmap(pid, code, code_size);
     unmap_image(pid, map);
     return false;
   }
@@ -1067,6 +1091,8 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 
     if (!creds) {
       log_line("Unable to jailbreak process %d, aborting injection...\n", pid);
+      pt_munmap(pid, data, sizeof(args));
+      pt_munmap(pid, code, code_size);
       unmap_image(pid, map);
 
       if (image)
@@ -1079,15 +1105,24 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
   const uint64_t stager_args[6] = {static_cast<uint64_t>(data)};
   intptr_t stager_result;
 
-  pt_call(pid, code, stager_args, &stager_result);
+  const int called = pt_call(pid, code, stager_args, &stager_result);
+
+  if (called)
+    log_line("The bootstrap call into process %d failed\n", pid);
+
   sleep(1);
 
   if (creds) {
-    jail_process(pid, creds);
+    if (!jail_process(pid, creds))
+      log_line("Unable to restore the credentials of process %d\n", pid);
+
     release_creds(creds);
   }
 
-  return true;
+  if (called && image)
+    *image = {};
+
+  return !called;
 }
 
 static bool start_image(pid_t pid, const void *elf, size_t size,
