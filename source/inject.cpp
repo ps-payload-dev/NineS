@@ -364,7 +364,9 @@ intptr_t exported_address(const uint8_t *elf, size_t size,
         reinterpret_cast<const Elf64_Sym *>(elf + shdr[i].sh_offset);
 
     for (uint64_t j = 0; j < shdr[i].sh_size / sizeof(Elf64_Sym); ++j) {
-      if (table[j].st_shndx == SHN_UNDEF || table[j].st_name >= strings->sh_size)
+      if (table[j].st_shndx == SHN_UNDEF || table[j].st_shndx == SHN_ABS ||
+          ELF64_ST_TYPE(table[j].st_info) != STT_FUNC ||
+          table[j].st_name >= strings->sh_size)
         continue;
 
       const char *symbol =

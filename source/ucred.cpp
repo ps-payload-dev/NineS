@@ -68,6 +68,12 @@ static bool read_proc_creds(pid_t pid, proc_creds &creds) {
   creds.rootdir = kernel_get_proc_rootdir(pid);
   creds.jaildir = kernel_get_proc_jaildir(pid);
 
+  if (!creds.prison || !creds.currdir || !creds.rootdir) {
+    log_line("[Jail] could not read the prison or directories of PID %d\n",
+             pid);
+    return false;
+  }
+
   return true;
 }
 
@@ -161,7 +167,8 @@ uintptr_t set_proc_authid(uintptr_t new_authid) {
   pid_t pid = getpid();
   uintptr_t authid = kernel_get_ucred_authid(pid);
 
-  kernel_set_ucred_authid(pid, new_authid);
+  if (new_authid)
+    kernel_set_ucred_authid(pid, new_authid);
 
   return authid;
 }
@@ -176,8 +183,13 @@ proc_creds *jailbreak_process(pid_t pid) {
 
   proc_creds *saved = new proc_creds();
 
-  kernel_copyout(ucred, saved->ucred, UCRED_SIZE);
-  saved->original_rootdir = kernel_get_proc_rootdir(pid);
+  if (kernel_copyout(ucred, saved->ucred, UCRED_SIZE) ||
+      !(saved->original_rootdir = kernel_get_proc_rootdir(pid))) {
+    log_line("[Jail] could not save the credentials of PID %d\n", pid);
+    delete saved;
+
+    return nullptr;
+  }
 
   const uint32_t zero = 0;
   const int64_t all_caps = -1;
