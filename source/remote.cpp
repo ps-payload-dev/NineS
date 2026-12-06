@@ -58,6 +58,15 @@ static constexpr unsigned poll_ms = 100;
 
 static_assert(data_offset + sizeof(RemoteCall) <= staging_size);
 
+// remote_call_with's data goes right after the call record.
+static constexpr size_t blob_offset =
+    (data_offset + sizeof(RemoteCall) + 15) & ~static_cast<size_t>(15);
+
+struct RemoteBlob {
+  void *data;
+  size_t size;
+};
+
 enum class Spawn { Failed, Started, Unknown };
 
 uint64_t monotonic_ms() {
@@ -164,8 +173,10 @@ intptr_t map_executable(pid_t pid, size_t size) {
 
 static uintptr_t start_remote_call(pid_t pid, uintptr_t function,
                                    const uint64_t args[6], const char *path,
-                                   uintptr_t before, size_t stack = 0) {
-  if (pid <= 0 || !function || (path && strlen(path) >= remote_path_max))
+                                   uintptr_t before, size_t stack = 0,
+                                   const RemoteBlob *blob = nullptr) {
+  if (pid <= 0 || !function || (path && strlen(path) >= remote_path_max) ||
+      (blob && blob->size > staging_size - blob_offset))
     return 0;
 
   Attachment target(pid);
@@ -185,12 +196,19 @@ static uintptr_t start_remote_call(pid_t pid, uintptr_t function,
   call.first = before;
   memcpy(call.args, args, sizeof(call.args));
 
+  if (blob)
+    for (uint64_t &arg : call.args)
+      if (arg >= remote_blob && arg - remote_blob <= blob->size)
+        arg = staging + blob_offset + (arg - remote_blob);
+
   if (path) {
     strcpy(call.path, path);
     call.args[0] = staging + data_offset + offsetof(RemoteCall, path);
   }
 
   if (!write_staging(pid, staging, call) ||
+      (blob && blob->size &&
+       pt_copyin(pid, blob->data, staging + blob_offset, blob->size)) ||
       spawn_worker(pid, staging, stack) == Spawn::Failed) {
     pt_munmap(pid, staging, staging_size);
     return 0;
@@ -200,7 +218,8 @@ static uintptr_t start_remote_call(pid_t pid, uintptr_t function,
 }
 
 static int finish_remote_call(pid_t pid, uintptr_t staging, int64_t &result,
-                              RemoteBefore *before) {
+                              RemoteBefore *before,
+                              const RemoteBlob *blob = nullptr) {
   Attachment target(pid);
 
   if (!target.held)
@@ -222,16 +241,21 @@ static int finish_remote_call(pid_t pid, uintptr_t staging, int64_t &result,
   if (before)
     *before = {call.first_done != 0, call.first_result};
 
+  if (blob && blob->size)
+    pt_copyout(pid, staging + blob_offset, blob->data, blob->size);
+
   pt_munmap(pid, staging, staging_size);
 
   return 1;
 }
 
-RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
-                        const char *path, uintptr_t before, unsigned timeout_ms,
-                        int64_t &result, RemoteBefore *ran) {
+static RemoteState run_remote_call(pid_t pid, uintptr_t function,
+                                   const uint64_t args[6], const char *path,
+                                   uintptr_t before, unsigned timeout_ms,
+                                   int64_t &result, RemoteBefore *ran,
+                                   const RemoteBlob *blob) {
   const uintptr_t staging =
-      start_remote_call(pid, function, args, path, before);
+      start_remote_call(pid, function, args, path, before, 0, blob);
 
   if (!staging)
     return RemoteState::Failed;
@@ -239,7 +263,7 @@ RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
   const uint64_t deadline = monotonic_ms() + timeout_ms;
 
   for (;;) {
-    const int finished = finish_remote_call(pid, staging, result, ran);
+    const int finished = finish_remote_call(pid, staging, result, ran, blob);
 
     if (finished)
       return finished > 0 ? RemoteState::Done : RemoteState::Failed;
@@ -249,6 +273,24 @@ RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
 
     usleep(poll_ms * 1000);
   }
+}
+
+RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
+                        const char *path, uintptr_t before, unsigned timeout_ms,
+                        int64_t &result, RemoteBefore *ran) {
+  return run_remote_call(pid, function, args, path, before, timeout_ms, result,
+                         ran, nullptr);
+}
+
+RemoteState remote_call_with(pid_t pid, uintptr_t function,
+                             const uint64_t args[6], const char *path,
+                             void *data, size_t size, unsigned timeout_ms,
+                             int64_t &result, uintptr_t before,
+                             RemoteBefore *ran) {
+  const RemoteBlob blob{data, size};
+
+  return run_remote_call(pid, function, args, path, before, timeout_ms, result,
+                         ran, &blob);
 }
 
 bool remote_spawn(pid_t pid, uintptr_t function, const uint64_t args[6],

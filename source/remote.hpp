@@ -57,5 +57,22 @@ RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
                         const char *path, uintptr_t before, unsigned timeout_ms,
                         int64_t &result, RemoteBefore *ran = nullptr);
 
+// Stands in for the address of the data remote_call_with stages: an argument
+// equal to remote_blob + n becomes the address n bytes into the copy. No user
+// address is non-canonical like this one.
+constexpr uint64_t remote_blob = 0x7ead000000000000ull;
+
+// remote_call with `size` bytes of `data` copied into the staging block it
+// maps anyway, so passing a buffer costs no extra ptrace calls (each one stops
+// the process's main thread, which may be in the middle of a syscall). `data`
+// gets the copy's contents back when the call is done, so the callee can
+// leave results in it. Fails when `size` does not fit beside the call.
+// `before` and `ran` work as in remote_call.
+RemoteState remote_call_with(pid_t pid, uintptr_t function,
+                             const uint64_t args[6], const char *path,
+                             void *data, size_t size, unsigned timeout_ms,
+                             int64_t &result, uintptr_t before = 0,
+                             RemoteBefore *ran = nullptr);
+
 bool remote_spawn(pid_t pid, uintptr_t function, const uint64_t args[6],
                   size_t stack = 0);

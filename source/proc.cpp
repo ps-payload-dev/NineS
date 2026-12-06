@@ -132,29 +132,27 @@ bool get_module_handle(pid_t pid, const char *module_name, ModuleInfo *info) {
   return true;
 }
 
-#ifdef __ORBIS__
-
-static constexpr uint32_t probe_count = 0x100;
-static constexpr uint32_t low_handles = 0x80;
-static constexpr uint32_t high_handles = 0x2000;
 static constexpr size_t path_max = 256;
 
+// Reads a kernel string one copy per page: up to the end of the page it
+// starts on, then on into the next only if no NUL turned up, so a read never
+// touches a page past the one the string ends on. Paths fit one copy almost
+// always, where 8-byte pieces took a dozen.
 static bool read_text(uintptr_t address, char *out, size_t size) {
+  constexpr uintptr_t page = 0x1000;
   size_t length = 0;
 
   while (length + 1 < size) {
-    size_t chunk = 8 - ((address + length) & 7);
+    const uintptr_t at = address + length;
+    size_t chunk = page - (at & (page - 1));
 
     if (chunk > size - 1 - length)
       chunk = size - 1 - length;
 
-    if (kernel_copyout(address + length, out + length, chunk))
+    if (kernel_copyout(at, out + length, chunk))
       break;
 
-    size_t found = 0;
-
-    while (found < chunk && out[length + found])
-      ++found;
+    const size_t found = strnlen(out + length, chunk);
 
     length += found;
 
@@ -166,6 +164,12 @@ static bool read_text(uintptr_t address, char *out, size_t size) {
 
   return length > 0;
 }
+
+#ifdef __ORBIS__
+
+static constexpr uint32_t probe_count = 0x100;
+static constexpr uint32_t low_handles = 0x80;
+static constexpr uint32_t high_handles = 0x2000;
 
 std::vector<ModuleInfo> list_proc_modules(pid_t pid) {
   std::vector<ModuleInfo> list;
@@ -203,11 +207,65 @@ static constexpr size_t module_limit = 1024;
 static constexpr size_t dl_info_size = 4096;
 static constexpr size_t dl_info_name_max = 128;
 
+static constexpr uintptr_t kernel_space = 0xffff800000000000ull;
+
+// Retail firmware refuses sys_dl_get_list for any process but the caller, so
+// read the process's module list straight from kernel memory: the first word
+// of proc->p_dynlib is the first loaded object and the first word of each
+// object is the next one. This is the list the SDK's kernel_dynlib_* helpers
+// search; reading each object once here avoids a full walk per field.
+static std::vector<ModuleInfo> walk_dynlib(pid_t pid) {
+  std::vector<ModuleInfo> list;
+  const unsigned long kproc = kernel_get_proc(pid);
+  unsigned long kaddr = 0;
+
+  if (!kproc ||
+      kernel_copyout(kproc + KERNEL_OFFSET_PROC_P_DYNLIB, &kaddr,
+                     sizeof(kaddr)) ||
+      kaddr < kernel_space)
+    return list;
+
+  for (size_t seen = 0; seen < module_limit; ++seen) {
+    if (kernel_copyout(kaddr, &kaddr, sizeof(kaddr)) || kaddr < kernel_space)
+      break;
+
+    dynlib_obj_t object;
+    char path[path_max];
+
+    if (kernel_copyout(kaddr, &object, sizeof(object)))
+      break;
+
+    if (!object.path || !read_text(object.path, path, sizeof(path)))
+      continue;
+
+    ModuleInfo info{};
+
+    info.handle = static_cast<uint32_t>(object.handle);
+    info.base = static_cast<uintptr_t>(object.mapbase);
+    info.entry = static_cast<uintptr_t>(object.entry);
+    info.init = static_cast<uintptr_t>(object.init);
+    info.fini = static_cast<uintptr_t>(object.fini);
+
+    if (!info.handle && !info.base && info.init >= main_module_base)
+      info.base = main_module_base;
+
+    copy_text(info.name, sizeof(info.name), file_name(path), sizeof(path));
+    list.push_back(info);
+  }
+
+  return list;
+}
+
 std::vector<ModuleInfo> list_proc_modules(pid_t pid) {
   std::vector<ModuleInfo> list;
   size_t count = 0;
 
   if (pid <= 0)
+    return list;
+
+  list = walk_dynlib(pid);
+
+  if (!list.empty())
     return list;
 
   syscall(sys_dl_get_list, static_cast<long>(pid), nullptr, 0L, &count);
