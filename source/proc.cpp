@@ -165,53 +165,14 @@ static bool read_text(uintptr_t address, char *out, size_t size) {
   return length > 0;
 }
 
-#ifdef __ORBIS__
-
-static constexpr uint32_t probe_count = 0x100;
-static constexpr uint32_t low_handles = 0x80;
-static constexpr uint32_t high_handles = 0x2000;
-
-std::vector<ModuleInfo> list_proc_modules(pid_t pid) {
-  std::vector<ModuleInfo> list;
-
-  if (pid <= 0)
-    return list;
-
-  for (uint32_t index = 0; index < probe_count; ++index) {
-    const uint32_t handle =
-        index < low_handles ? index : high_handles + index - low_handles;
-    dynlib_obj_t object;
-    char path[path_max];
-
-    if (kernel_dynlib_obj(pid, handle, &object) || !object.path ||
-        !read_text(object.path, path, sizeof(path)))
-      continue;
-
-    ModuleInfo info{};
-
-    read_module(pid, handle, info);
-    copy_text(info.name, sizeof(info.name), file_name(path), sizeof(path));
-    list.push_back(info);
-  }
-
-  return list;
-}
-
-#endif
-
-#ifdef __PROSPERO__
-
-static constexpr int sys_dl_get_list = 0x217;
-static constexpr int sys_dl_get_info = 0x218;
 static constexpr size_t module_limit = 1024;
-static constexpr size_t dl_info_size = 4096;
-static constexpr size_t dl_info_name_max = 128;
-
 static constexpr uintptr_t kernel_space = 0xffff800000000000ull;
 
-// Retail firmware refuses sys_dl_get_list for any process but the caller, so
-// read the process's module list straight from kernel memory: the first word
-// of proc->p_dynlib is the first loaded object and the first word of each
+// Both consoles: on PS5 retail firmware refuses sys_dl_get_list for any
+// process but the caller, and on PS4 probing handles misses modules loaded
+// at handles outside the ranges probed (plugins, for one). So read the
+// process's module list straight from kernel memory: the first word of
+// proc->p_dynlib is the first loaded object and the first word of each
 // object is the next one. This is the list the SDK's kernel_dynlib_* helpers
 // search; reading each object once here avoids a full walk per field.
 static std::vector<ModuleInfo> walk_dynlib(pid_t pid) {
@@ -255,6 +216,52 @@ static std::vector<ModuleInfo> walk_dynlib(pid_t pid) {
 
   return list;
 }
+
+#ifdef __ORBIS__
+
+static constexpr uint32_t probe_count = 0x100;
+static constexpr uint32_t low_handles = 0x80;
+static constexpr uint32_t high_handles = 0x2000;
+
+std::vector<ModuleInfo> list_proc_modules(pid_t pid) {
+  std::vector<ModuleInfo> list;
+
+  if (pid <= 0)
+    return list;
+
+  list = walk_dynlib(pid);
+
+  if (!list.empty())
+    return list;
+
+  for (uint32_t index = 0; index < probe_count; ++index) {
+    const uint32_t handle =
+        index < low_handles ? index : high_handles + index - low_handles;
+    dynlib_obj_t object;
+    char path[path_max];
+
+    if (kernel_dynlib_obj(pid, handle, &object) || !object.path ||
+        !read_text(object.path, path, sizeof(path)))
+      continue;
+
+    ModuleInfo info{};
+
+    read_module(pid, handle, info);
+    copy_text(info.name, sizeof(info.name), file_name(path), sizeof(path));
+    list.push_back(info);
+  }
+
+  return list;
+}
+
+#endif
+
+#ifdef __PROSPERO__
+
+static constexpr int sys_dl_get_list = 0x217;
+static constexpr int sys_dl_get_info = 0x218;
+static constexpr size_t dl_info_size = 4096;
+static constexpr size_t dl_info_name_max = 128;
 
 std::vector<ModuleInfo> list_proc_modules(pid_t pid) {
   std::vector<ModuleInfo> list;
