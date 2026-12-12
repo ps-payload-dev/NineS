@@ -1009,7 +1009,7 @@ static void unmap_image(pid_t pid, const ElfMap &map) {
 }
 
 static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
-                      ElfImage *image) {
+                      ElfImage *image, proc_creds *&creds) {
   StagerArgs args{};
   args.pthread_create = (pthread_create_t)pt_resolve(pid, "pthread_create");
 
@@ -1085,8 +1085,6 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 
   log_line("[+] Triggering entrypoint... [+]\n");
 
-  proc_creds *creds = nullptr;
-
   if (jailbreak) {
     creds = jailbreak_process(pid);
 
@@ -1111,15 +1109,6 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
   if (called)
     log_line("The bootstrap call into process %d failed\n", pid);
 
-  sleep(1);
-
-  if (creds) {
-    if (!jail_process(pid, creds))
-      log_line("Unable to restore the credentials of process %d\n", pid);
-
-    release_creds(creds);
-  }
-
   if (called && image)
     *image = {};
 
@@ -1129,6 +1118,7 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 static bool start_image(pid_t pid, const void *elf, size_t size,
                         bool jailbreak, ElfImage *image) {
   const uintptr_t previous = set_proc_authid(PTRACE_AUTHID);
+  proc_creds *creds = nullptr;
   bool started = false;
 
   log_line("[+] Elevating injector from authid %#lx...[+]\n", previous);
@@ -1138,11 +1128,20 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
   } else {
     log_line("[+] Attached to %d! [+]\n", pid);
 
-    started = start_elf(pid, elf, size, jailbreak, image);
+    started = start_elf(pid, elf, size, jailbreak, image, creds);
 
     pt_detach(pid, 0);
     log_line("[+] ELF injection finished! [+]\n");
     log_line("[+] Detached [+]\n");
+  }
+
+  if (creds) {
+    sleep(1);
+
+    if (!jail_process(pid, creds))
+      log_line("Unable to restore the credentials of process %d\n", pid);
+
+    release_creds(creds);
   }
 
   if (!jailbreak)
