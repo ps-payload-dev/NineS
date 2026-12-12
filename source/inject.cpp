@@ -977,7 +977,6 @@ int __attribute__((section(".stager_shellcode$1"))) stager(StagerArgs *args) {
 
   args->pthread_create(&thread, 0, (void *(*)(void *))args->entry,
                        args->payload_args);
-  __asm__("int3");
 
   return 0;
 }
