@@ -1086,7 +1086,7 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
   log_line("[+] Triggering entrypoint... [+]\n");
 
   if (jailbreak) {
-    creds = jailbreak_process(pid);
+    creds = elevate_process(pid);
 
     if (!creds) {
       log_line("Unable to jailbreak process %d, aborting injection...\n", pid);

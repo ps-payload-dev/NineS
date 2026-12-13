@@ -175,7 +175,7 @@ uintptr_t set_proc_authid(uintptr_t new_authid) {
 
 #ifdef __PROSPERO__
 
-proc_creds *jailbreak_process(pid_t pid) {
+static proc_creds *raise_process(pid_t pid, bool escape_root) {
   uintptr_t ucred = kernel_get_proc_ucred(pid);
 
   if (!ucred)
@@ -203,10 +203,16 @@ proc_creds *jailbreak_process(pid_t pid) {
   kernel_copyin(&all_caps, ucred + 0x60, sizeof(all_caps));
   kernel_copyin(&all_caps, ucred + 0x68, sizeof(all_caps));
   kernel_copyin(&attributes, ucred + 0x83, sizeof(attributes));
-  kernel_set_proc_rootdir(pid, kernel_get_root_vnode());
+
+  if (escape_root)
+    kernel_set_proc_rootdir(pid, kernel_get_root_vnode());
 
   return saved;
 }
+
+proc_creds *jailbreak_process(pid_t pid) { return raise_process(pid, true); }
+
+proc_creds *elevate_process(pid_t pid) { return raise_process(pid, false); }
 
 bool jail_process(pid_t pid, proc_creds *old_creds) {
   uintptr_t ucred = kernel_get_proc_ucred(pid);

@@ -94,6 +94,7 @@ Inside a game, libkernel looks up the module of whoever calls `pthread_setspecif
 
 ### PS5 differences
 - The injector's authid is raised for the call and restored afterwards (kept raised when `jailbreak` is true), because ptrace calls against a game fail without it.
+- `inject_elf` with `jailbreak` raises the target's credentials while the ELF starts but keeps its root directory, so the target's own file access is not redirected to the read-only system root. `jailbreak_process` still moves the root.
 - Executable pages are mapped read/write and then made executable with `kernel_mprotect`.
 - libkernel's code cannot be read, so the `ret` for the stub comes from single-stepping the system call stub that lib-ptrace uses.
 
