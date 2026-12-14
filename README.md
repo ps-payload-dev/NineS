@@ -3,17 +3,17 @@ A C++ library for John Törnblom's PS4/PS5 Payload SDKs that works on other proc
 
 | Console | SDK | Archive |
 | --- | --- | --- |
-| PS4 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk) | `build/ps4/libnineS.a` |
-| PS5 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk) | `build/ps5/libnineS.a` |
+| PS4 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk-nxg) | `build/ps4/libnineS.a` |
+| PS5 | [ps-payload-sdk](https://github.com/ps-payload-dev/sdk-nxg) | `build/ps5/libnineS.a` |
 
 ## Requirements
 - [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace): headers to build, `libptrace.a` to link.
-- [elfldr](https://github.com/ps-payload-dev/elfldr), which maps the ELF images. Its headers are needed to build and its sources have to be linked into your payload.
+- [elfldr](https://github.com/ps-payload-dev/elfldr-nxg), which maps the ELF images. Its headers are needed to build and its sources have to be linked into your payload.
 
 The build clones both into `deps/` when they are not there yet.
 
 ## Building
-Install the [payload SDK](https://github.com/ps-payload-dev/sdk) for the console you want to build for and set the matching SDK path, replacing `#` with `4` or `5`:
+Install the [payload SDK](https://github.com/ps-payload-dev/sdk-nxg) for the console you want to build for and set the matching SDK path, replacing `#` with `4` or `5`:
 
 ```sh
 export PS#_PAYLOAD_SDK=/opt/ps-payload-sdk/ps#
