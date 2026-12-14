@@ -100,6 +100,12 @@ PluginCall load_plugin(pid_t pid, const char *path,
 PluginCall unload_plugin(pid_t pid, const char *path,
                          unsigned timeout_ms = 10000);
 
+PluginCall load_module(pid_t pid, const char *path,
+                       unsigned timeout_ms = 10000);
+
+PluginCall unload_module(pid_t pid, uint32_t handle,
+                         unsigned timeout_ms = 10000);
+
 constexpr size_t proc_name_max = 32;
 constexpr size_t module_name_max = 128;
 

@@ -149,3 +149,71 @@ PluginCall unload_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
 
   return call;
 }
+
+PluginCall load_module(pid_t pid, const char *path, unsigned timeout_ms) {
+  PluginCall call{};
+
+  if (!usable(pid, path)) {
+    call.failure = PluginFailure::BadPath;
+    return call;
+  }
+
+  const intptr_t loader = pt_resolve(pid, "sceKernelLoadStartModule");
+
+  if (!loader) {
+    call.failure = PluginFailure::NoLoader;
+    return call;
+  }
+
+  const uint64_t args[6]{};
+  int64_t result = 0;
+  const RemoteState state =
+      remote_call(pid, loader, args, path, 0, timeout_ms, result);
+
+  if (state != RemoteState::Done) {
+    call.failure = failure_of(state);
+    return call;
+  }
+
+  call.result = static_cast<int32_t>(result);
+  call.done = call.result > 0;
+
+  if (!call.done)
+    call.failure = PluginFailure::Rejected;
+
+  return call;
+}
+
+PluginCall unload_module(pid_t pid, uint32_t handle, unsigned timeout_ms) {
+  PluginCall call{};
+
+  if (pid <= 0 || !handle) {
+    call.failure = PluginFailure::BadPath;
+    return call;
+  }
+
+  const intptr_t stop = pt_resolve(pid, "sceKernelStopUnloadModule");
+
+  if (!stop) {
+    call.failure = PluginFailure::NoLoader;
+    return call;
+  }
+
+  const uint64_t args[6] = {handle};
+  int64_t result = 0;
+  const RemoteState state =
+      remote_call(pid, stop, args, nullptr, 0, timeout_ms, result);
+
+  if (state != RemoteState::Done) {
+    call.failure = failure_of(state);
+    return call;
+  }
+
+  call.result = static_cast<int32_t>(result);
+  call.done = call.result == 0;
+
+  if (!call.done)
+    call.failure = PluginFailure::Rejected;
+
+  return call;
+}
