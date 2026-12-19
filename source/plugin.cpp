@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/user.h>
 
@@ -44,6 +45,19 @@ bool plugin_loaded(pid_t pid, const char *path) {
   return usable(pid, path) && module_handle(pid, path) != 0;
 }
 
+#ifdef __PROSPERO__
+void plugin_text_readable(pid_t pid, uint32_t handle) {
+  dynlib_obj_t module{};
+
+  if (kernel_dynlib_obj(pid, handle, &module) || !module.mapbase ||
+      !module.textsize)
+    return;
+
+  kernel_mprotect(pid, module.mapbase, (module.textsize + 0x3fff) & ~0x3ffful,
+                  PROT_READ | PROT_EXEC);
+}
+#endif
+
 PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   PluginCall call{};
 
@@ -84,6 +98,10 @@ PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   }
 
   call.done = true;
+
+#ifdef __PROSPERO__
+  plugin_text_readable(pid, static_cast<uint32_t>(handle));
+#endif
 
   const intptr_t entry =
       kernel_dynlib_dlsym(pid, static_cast<uint32_t>(handle), "plugin_load");
