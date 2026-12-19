@@ -3,9 +3,12 @@
 
 #include <cstdint>
 #include <cstring>
+#include <elf.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <unistd.h>
 
 #ifdef __ORBIS__
 #include <ps4/kernel.h>
@@ -46,15 +49,43 @@ bool plugin_loaded(pid_t pid, const char *path) {
 }
 
 #ifdef __PROSPERO__
-void plugin_text_readable(pid_t pid, uint32_t handle) {
+void plugin_text_readable(pid_t pid, uint32_t handle, const char *path) {
   dynlib_obj_t module{};
 
-  if (kernel_dynlib_obj(pid, handle, &module) || !module.mapbase ||
-      !module.textsize)
+  if (kernel_dynlib_obj(pid, handle, &module) || !module.mapbase)
     return;
 
-  kernel_mprotect(pid, module.mapbase, (module.textsize + 0x3fff) & ~0x3ffful,
-                  PROT_READ | PROT_EXEC);
+  const int fd = open(path, O_RDONLY);
+
+  if (fd < 0)
+    return;
+
+  Elf64_Ehdr header{};
+  Elf64_Phdr segment{};
+
+  if (pread(fd, &header, sizeof(header), 0) == sizeof(header) &&
+      !memcmp(header.e_ident, ELFMAG, SELFMAG) &&
+      header.e_phentsize == sizeof(segment)) {
+    for (unsigned i = 0; i < header.e_phnum; i++) {
+      if (pread(fd, &segment, sizeof(segment),
+                header.e_phoff + i * sizeof(segment)) != sizeof(segment))
+        break;
+
+      if (segment.p_type != PT_LOAD || !(segment.p_flags & PF_X) ||
+          (segment.p_flags & PF_R))
+        continue;
+
+      const uint64_t start = segment.p_vaddr & ~0x3fffull;
+      const uint64_t end =
+          (segment.p_vaddr + segment.p_memsz + 0x3fff) & ~0x3fffull;
+
+      if (end > start && end <= module.mapsize)
+        kernel_mprotect(pid, module.mapbase + start, end - start,
+                        PROT_READ | PROT_EXEC);
+    }
+  }
+
+  close(fd);
 }
 #endif
 
@@ -100,7 +131,7 @@ PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   call.done = true;
 
 #ifdef __PROSPERO__
-  plugin_text_readable(pid, static_cast<uint32_t>(handle));
+  plugin_text_readable(pid, static_cast<uint32_t>(handle), path);
 #endif
 
   const intptr_t entry =

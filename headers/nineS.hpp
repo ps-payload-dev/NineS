@@ -95,7 +95,7 @@ struct PluginCall {
 bool plugin_loaded(pid_t pid, const char *path);
 
 #ifdef __PROSPERO__
-void plugin_text_readable(pid_t pid, uint32_t handle);
+void plugin_text_readable(pid_t pid, uint32_t handle, const char *path);
 #endif
 
 PluginCall load_plugin(pid_t pid, const char *path,
