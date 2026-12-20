@@ -60,15 +60,27 @@ void plugin_text_readable(pid_t pid, uint32_t handle, const char *path) {
   if (fd < 0)
     return;
 
+  static const uint8_t self_magic[] = {0x4f, 0x15, 0x3d, 0x1d};
+  uint8_t self_header[0x20]{};
+  off_t base = 0;
+
+  if (pread(fd, self_header, sizeof(self_header), 0) == sizeof(self_header) &&
+      !memcmp(self_header, self_magic, sizeof(self_magic))) {
+    uint16_t entries = 0;
+
+    memcpy(&entries, self_header + 0x18, sizeof(entries));
+    base = 0x20 + entries * 0x20;
+  }
+
   Elf64_Ehdr header{};
   Elf64_Phdr segment{};
 
-  if (pread(fd, &header, sizeof(header), 0) == sizeof(header) &&
+  if (pread(fd, &header, sizeof(header), base) == sizeof(header) &&
       !memcmp(header.e_ident, ELFMAG, SELFMAG) &&
       header.e_phentsize == sizeof(segment)) {
     for (unsigned i = 0; i < header.e_phnum; i++) {
       if (pread(fd, &segment, sizeof(segment),
-                header.e_phoff + i * sizeof(segment)) != sizeof(segment))
+                base + header.e_phoff + i * sizeof(segment)) != sizeof(segment))
         break;
 
       if (segment.p_type != PT_LOAD || !(segment.p_flags & PF_X) ||
