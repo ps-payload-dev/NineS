@@ -115,7 +115,7 @@ bool jail_process(pid_t pid, proc_creds *old_creds) {
          same_creds(current, *old_creds);
 }
 
-static bool elevate(pid_t pid, const proc_creds &old_creds) {
+static bool elevate(pid_t pid, const proc_creds &old_creds, bool escape_root) {
   uintptr_t root_vnode = 0, root_prison = 0;
 
   if (!read_root_credentials(root_vnode, root_prison))
@@ -128,9 +128,12 @@ static bool elevate(pid_t pid, const proc_creds &old_creds) {
   memset(elevated.caps, 0xff, sizeof(elevated.caps));
   elevated.proc_type = jailbroken_proc_type;
   elevated.prison = root_prison;
-  elevated.currdir = root_vnode;
-  elevated.rootdir = root_vnode;
-  elevated.jaildir = root_vnode;
+
+  if (escape_root) {
+    elevated.currdir = root_vnode;
+    elevated.rootdir = root_vnode;
+    elevated.jaildir = root_vnode;
+  }
 
   if (write_proc_creds(pid, elevated))
     return true;
@@ -141,11 +144,11 @@ static bool elevate(pid_t pid, const proc_creds &old_creds) {
   return false;
 }
 
-proc_creds *jailbreak_process(pid_t pid) {
+static proc_creds *raise_process(pid_t pid, bool escape_root) {
   auto *old_creds = static_cast<proc_creds *>(calloc(1, sizeof(proc_creds)));
 
   if (old_creds && pid > 0 && read_proc_creds(pid, *old_creds) &&
-      elevate(pid, *old_creds))
+      elevate(pid, *old_creds, escape_root))
     return old_creds;
 
   free(old_creds);
@@ -210,10 +213,6 @@ static proc_creds *raise_process(pid_t pid, bool escape_root) {
   return saved;
 }
 
-proc_creds *jailbreak_process(pid_t pid) { return raise_process(pid, true); }
-
-proc_creds *elevate_process(pid_t pid) { return raise_process(pid, false); }
-
 bool jail_process(pid_t pid, proc_creds *old_creds) {
   uintptr_t ucred = kernel_get_proc_ucred(pid);
 
@@ -227,3 +226,7 @@ bool jail_process(pid_t pid, proc_creds *old_creds) {
 }
 
 #endif
+
+proc_creds *jailbreak_process(pid_t pid) { return raise_process(pid, true); }
+
+proc_creds *elevate_process(pid_t pid) { return raise_process(pid, false); }

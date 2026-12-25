@@ -72,6 +72,8 @@ uintptr_t set_proc_authid(uintptr_t new_authid);
 
 struct proc_creds *jailbreak_process(pid_t pid);
 
+struct proc_creds *elevate_process(pid_t pid);
+
 bool jail_process(pid_t pid, struct proc_creds *old_creds);
 
 void release_creds(struct proc_creds *creds);

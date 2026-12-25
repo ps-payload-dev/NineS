@@ -11,10 +11,6 @@ extern "C" {
 
 constexpr size_t remote_path_max = 512;
 
-#ifdef __PROSPERO__
-struct proc_creds *elevate_process(pid_t pid);
-#endif
-
 void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 struct Attachment {
