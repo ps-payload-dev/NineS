@@ -225,6 +225,56 @@ bool jail_process(pid_t pid, proc_creds *old_creds) {
          kernel_get_proc_rootdir(pid) == old_creds->original_rootdir;
 }
 
+static bool read_rights(pid_t pid, uint8_t caps[16], uint8_t attrs[32]) {
+  return pid > 0 && !kernel_get_ucred_caps(pid, caps) &&
+         !kernel_get_ucred_attrs(pid, attrs);
+}
+
+static void rights_text(const uint8_t caps[16], const uint8_t attrs[32],
+                        char text[42]) {
+  for (int at = 0; at < 16; at++)
+    snprintf(text + at * 2, 3, "%02x", caps[at]);
+
+  snprintf(text + 32, 10, "/%02x%02x%02x%02x", attrs[0], attrs[1], attrs[2],
+           attrs[3]);
+}
+
+GameRights::GameRights(pid_t target)
+    : pid(target), caps{}, attrs{}, saved(read_rights(target, caps, attrs)) {}
+
+bool GameRights::restore() const {
+  constexpr int tries = 5;
+  constexpr unsigned settle_us = 20000;
+
+  for (int attempt = 0; saved && attempt < tries; attempt++) {
+    uint8_t now_caps[16], now_attrs[32];
+
+    if (!read_rights(pid, now_caps, now_attrs))
+      return false;
+
+    if (!memcmp(now_caps, caps, sizeof(caps)) &&
+        !memcmp(now_attrs, attrs, sizeof(attrs)))
+      return true;
+
+    if (!attempt) {
+      char before[42], after[42];
+
+      rights_text(caps, attrs, before);
+      rights_text(now_caps, now_attrs, after);
+      log_line("[+] Process %d: the ELF changed its rights from %s to %s, "
+               "putting them back [+]\n",
+               pid, before, after);
+    }
+
+    if (kernel_set_ucred_caps(pid, caps) || kernel_set_ucred_attrs(pid, attrs))
+      return false;
+
+    usleep(settle_us);
+  }
+
+  return false;
+}
+
 #endif
 
 proc_creds *jailbreak_process(pid_t pid) { return raise_process(pid, true); }

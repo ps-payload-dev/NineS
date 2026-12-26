@@ -874,7 +874,7 @@ static void log_unresolved(const char *symbol, unsigned searched) {
 }
 
 static bool start_image(pid_t pid, const void *elf, size_t size,
-                        bool jailbreak, ElfImage *image) {
+                        bool jailbreak, ElfImage *image, const GameRoom &) {
   proc_creds *creds = nullptr;
 
   if (jailbreak) {
@@ -1116,23 +1116,27 @@ static bool start_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
 }
 
 static bool start_image(pid_t pid, const void *elf, size_t size,
-                        bool jailbreak, ElfImage *image) {
+                        bool jailbreak, ElfImage *image,
+                        const GameRoom &room) {
   const uintptr_t previous = set_proc_authid(PTRACE_AUTHID);
+  const GameRights rights(pid);
   proc_creds *creds = nullptr;
   bool started = false;
 
   log_line("[+] Elevating injector from authid %#lx...[+]\n", previous);
 
-  if (pt_attach(pid) < 0) {
-    log_line("Error attaching into PID: %d\n", pid);
-  } else {
-    log_line("[+] Attached to %d! [+]\n", pid);
+  {
+    const Attachment target(pid, room);
 
-    started = start_elf(pid, elf, size, jailbreak, image, creds);
+    if (!target.held) {
+      log_line("Error attaching into PID: %d\n", pid);
+    } else {
+      log_line("[+] Attached to %d! [+]\n", pid);
 
-    pt_detach(pid, 0);
-    log_line("[+] ELF injection finished! [+]\n");
-    log_line("[+] Detached [+]\n");
+      started = start_elf(pid, elf, size, jailbreak, image, creds);
+
+      log_line("[+] ELF injection finished! [+]\n");
+    }
   }
 
   if (creds) {
@@ -1142,6 +1146,11 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
       log_line("Unable to restore the credentials of process %d\n", pid);
 
     release_creds(creds);
+  } else if (started && !room.call) {
+    sleep(1);
+
+    if (!rights.restore())
+      log_line("Unable to restore the rights of process %d\n", pid);
   }
 
   if (!jailbreak)
@@ -1153,7 +1162,7 @@ static bool start_image(pid_t pid, const void *elf, size_t size,
 #endif
 
 bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
-                ElfImage *image) {
+                ElfImage *image, const GameRoom &room) {
   if (image)
     *image = {};
 
@@ -1163,7 +1172,7 @@ bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak,
     return false;
   }
 
-  return start_image(pid, elf, size, jailbreak, image);
+  return start_image(pid, elf, size, jailbreak, image, room);
 }
 
 bool unload_elf(const ElfImage &image, unsigned timeout_ms) {

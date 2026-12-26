@@ -1,9 +1,10 @@
 #pragma once
 
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <sys/types.h>
+
+#include "nineS.hpp"
 
 extern "C" {
 #include "ptrace.h"
@@ -12,23 +13,6 @@ extern "C" {
 constexpr size_t remote_path_max = 512;
 
 void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
-
-struct Attachment {
-  pid_t pid;
-  bool held;
-
-  explicit Attachment(pid_t target) : pid(target), held(!pt_attach(target)) {}
-
-  ~Attachment() {
-    if (held && pt_detach(pid, 0)) {
-      log_line("Unable to detach from process %d\n", pid);
-      kill(pid, SIGCONT);
-    }
-  }
-
-  Attachment(const Attachment &) = delete;
-  Attachment &operator=(const Attachment &) = delete;
-};
 
 struct RemoteBefore {
   bool ran;
@@ -55,7 +39,8 @@ void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 RemoteState remote_call(pid_t pid, uintptr_t function, const uint64_t args[6],
                         const char *path, uintptr_t before, unsigned timeout_ms,
-                        int64_t &result, RemoteBefore *ran = nullptr);
+                        int64_t &result, RemoteBefore *ran = nullptr,
+                        const GameRoom &room = {});
 
 // Stands in for the address of the data remote_call_with stages: an argument
 // equal to remote_blob + n becomes the address n bytes into the copy. No user

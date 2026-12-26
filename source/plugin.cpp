@@ -101,7 +101,8 @@ void plugin_text_readable(pid_t pid, uint32_t handle, const char *path) {
 }
 #endif
 
-PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
+PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms,
+                       const GameRoom &room) {
   PluginCall call{};
 
   if (!usable(pid, path)) {
@@ -125,7 +126,8 @@ PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   const uint64_t args[6]{};
   int64_t result = 0;
   RemoteState state =
-      remote_call(pid, loader, args, path, 0, remaining(deadline), result);
+      remote_call(pid, loader, args, path, 0, remaining(deadline), result,
+                  nullptr, room);
 
   if (state != RemoteState::Done) {
     call.failure = failure_of(state);
@@ -153,7 +155,8 @@ PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
     return call;
 
   state =
-      remote_call(pid, entry, args, nullptr, 0, remaining(deadline), result);
+      remote_call(pid, entry, args, nullptr, 0, remaining(deadline), result,
+                  nullptr, room);
 
   if (state != RemoteState::Done) {
     call.failure = failure_of(state);
@@ -166,7 +169,8 @@ PluginCall load_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   return call;
 }
 
-PluginCall unload_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
+PluginCall unload_plugin(pid_t pid, const char *path, unsigned timeout_ms,
+                         const GameRoom &room) {
   PluginCall call{};
 
   if (!usable(pid, path)) {
@@ -194,7 +198,7 @@ PluginCall unload_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   RemoteBefore before{};
   const RemoteState state = remote_call(
       pid, stop, args, nullptr, entry > 0 ? static_cast<uintptr_t>(entry) : 0,
-      timeout_ms, result, &before);
+      timeout_ms, result, &before, room);
 
   if (state != RemoteState::Done) {
     call.failure = failure_of(state);
@@ -211,7 +215,8 @@ PluginCall unload_plugin(pid_t pid, const char *path, unsigned timeout_ms) {
   return call;
 }
 
-PluginCall load_module(pid_t pid, const char *path, unsigned timeout_ms) {
+PluginCall load_module(pid_t pid, const char *path, unsigned timeout_ms,
+                       const GameRoom &room) {
   PluginCall call{};
 
   if (!usable(pid, path)) {
@@ -229,7 +234,8 @@ PluginCall load_module(pid_t pid, const char *path, unsigned timeout_ms) {
   const uint64_t args[6]{};
   int64_t result = 0;
   const RemoteState state =
-      remote_call(pid, loader, args, path, 0, timeout_ms, result);
+      remote_call(pid, loader, args, path, 0, timeout_ms, result, nullptr,
+                  room);
 
   if (state != RemoteState::Done) {
     call.failure = failure_of(state);
@@ -245,7 +251,8 @@ PluginCall load_module(pid_t pid, const char *path, unsigned timeout_ms) {
   return call;
 }
 
-PluginCall unload_module(pid_t pid, uint32_t handle, unsigned timeout_ms) {
+PluginCall unload_module(pid_t pid, uint32_t handle, unsigned timeout_ms,
+                         const GameRoom &room) {
   PluginCall call{};
 
   if (pid <= 0 || !handle) {
@@ -263,7 +270,8 @@ PluginCall unload_module(pid_t pid, uint32_t handle, unsigned timeout_ms) {
   const uint64_t args[6] = {handle};
   int64_t result = 0;
   const RemoteState state =
-      remote_call(pid, stop, args, nullptr, 0, timeout_ms, result);
+      remote_call(pid, stop, args, nullptr, 0, timeout_ms, result, nullptr,
+                  room);
 
   if (state != RemoteState::Done) {
     call.failure = failure_of(state);

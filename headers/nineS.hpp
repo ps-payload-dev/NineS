@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <sys/types.h>
 #include <vector>
 
@@ -37,8 +38,39 @@ struct ElfImage {
   size_t size = 0, support_size = 0, stager_size = 0, data_size = 0;
 };
 
+// Unused memory at the end of a game's own data, and the places that hold the
+// address of one function the game calls all the time. With these a call is
+// started by the game itself and the game keeps running. Without them it is
+// stopped with ptrace, and some PS5 games stop loading data after that.
+// Whoever already holds the game can set `call` instead, which runs
+// function(args) there and gives false when the call did not finish.
+struct GameRoom {
+  uintptr_t at = 0;
+  std::vector<uintptr_t> slots;
+  std::function<bool(intptr_t function, const uint64_t args[6],
+                     intptr_t &result)>
+      call;
+
+  bool usable() const { return call || (at && !slots.empty()); }
+};
+
+// Opens a process for the pt_* calls of the thread that creates it. With room
+// they run through the game and it is never stopped, otherwise it stays stopped
+// with ptrace until this is destroyed.
+struct Attachment {
+  pid_t pid;
+  GameRoom room;
+  bool held;
+
+  explicit Attachment(pid_t target, const GameRoom &game_room = {});
+  ~Attachment();
+
+  Attachment(const Attachment &) = delete;
+  Attachment &operator=(const Attachment &) = delete;
+};
+
 bool inject_elf(pid_t pid, const void *elf, size_t size, bool jailbreak = true,
-                ElfImage *image = nullptr);
+                ElfImage *image = nullptr, const GameRoom &room = {});
 
 bool inject_elf(pid_t pid, const void *elf, bool jailbreak) = delete;
 
@@ -64,6 +96,21 @@ struct proc_creds {
 struct proc_creds {
   uint8_t ucred[UCRED_SIZE];
   intptr_t original_rootdir;
+};
+
+// The rights the console checks when a game loads one of its own modules. The
+// startup code of an SDK ELF changes them for the whole process, and the next
+// module the game loads is then refused. inject_elf puts them back by itself,
+// unless room.call is set: then whoever holds the game does it, after the ELFs
+// have started and before the game goes on.
+struct GameRights {
+  pid_t pid;
+  uint8_t caps[16], attrs[32];
+  bool saved;
+
+  explicit GameRights(pid_t target);
+
+  bool restore() const;
 };
 
 #endif
@@ -94,6 +141,15 @@ struct PluginCall {
   PluginFailure failure;
 };
 
+constexpr size_t game_room_size = 0x480;
+
+#ifdef __PROSPERO__
+// Lets a game run code from the page of its own data that holds `address`.
+bool open_room(pid_t pid, uintptr_t address);
+#endif
+
+constexpr unsigned remote_timeout_ms = 10000;
+
 bool plugin_loaded(pid_t pid, const char *path);
 
 #ifdef __PROSPERO__
@@ -101,16 +157,20 @@ void plugin_text_readable(pid_t pid, uint32_t handle, const char *path);
 #endif
 
 PluginCall load_plugin(pid_t pid, const char *path,
-                       unsigned timeout_ms = 10000);
+                       unsigned timeout_ms = remote_timeout_ms,
+                       const GameRoom &room = {});
 
 PluginCall unload_plugin(pid_t pid, const char *path,
-                         unsigned timeout_ms = 10000);
+                         unsigned timeout_ms = remote_timeout_ms,
+                         const GameRoom &room = {});
 
 PluginCall load_module(pid_t pid, const char *path,
-                       unsigned timeout_ms = 10000);
+                       unsigned timeout_ms = remote_timeout_ms,
+                       const GameRoom &room = {});
 
 PluginCall unload_module(pid_t pid, uint32_t handle,
-                         unsigned timeout_ms = 10000);
+                         unsigned timeout_ms = remote_timeout_ms,
+                         const GameRoom &room = {});
 
 constexpr size_t proc_name_max = 32;
 constexpr size_t module_name_max = 128;
