@@ -436,9 +436,15 @@ const char *stepped_return(pid_t pid, uintptr_t &gadget) {
   if (pt_getregs(pid, &saved))
     return "the registers cannot be read";
 
+  const register_t base = ((saved.r_rsp - 128) & ~(register_t)15) - 8;
+
   run = saved;
   run.r_rip = stub + 0xa;
   run.r_rax = SYS_getpid;
+  run.r_rsp = base;
+
+  if (pt_copyin(pid, &saved.r_rip, base, sizeof(saved.r_rip)))
+    return "the stack cannot be written";
 
   if (pt_setregs(pid, &run))
     return "the registers cannot be set";
@@ -454,7 +460,7 @@ const char *stepped_return(pid_t pid, uintptr_t &gadget) {
       break;
     }
 
-    if (run.r_rsp > saved.r_rsp) {
+    if (run.r_rsp > base) {
       gadget = before;
       result = nullptr;
 
